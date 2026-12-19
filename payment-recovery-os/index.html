@@ -381,9 +381,10 @@
       <h2 id="reportTitle">Printable report</h2>
       <p><strong>iPhone / iPad:</strong> tap <strong>Share</strong> in Safari (box with arrow), then <strong>Print</strong>. To save a PDF instead, pinch out on the print preview, then tap Share → Save to Files. If Print does nothing inside another app, open this tracker link in Safari first.</p>
       <p><strong>Computer:</strong> tap Print now, or press Ctrl+P / Cmd+P, then choose your printer or “Save as PDF”.</p>
+      <p><strong>Save a file:</strong> tap <strong>Download PDF report</strong> — it saves a real PDF you can open in Files on iPhone.</p>
       <div class="row">
         <button type="button" id="reportPrintBtn">Print now</button>
-        <button type="button" class="secondary" id="reportDownloadBtn">Download report copy</button>
+        <button type="button" class="secondary" id="reportDownloadBtn">Download PDF report</button>
         <button type="button" class="secondary" id="reportCloseBtn">Back to tracker</button>
       </div>
     </div>
@@ -972,28 +973,131 @@
     /* Report is already on screen, so iOS Share → Print works even if this call is ignored. */
     try{ window.print(); }catch(e){}
   });
+  /* ---------- PDF report download: real .pdf, opens in Files (no HTML file) ---------- */
+  function pdfText(v){
+    return String(v === undefined || v === null ? "" : v)
+      .replace(/[—–]/g,"-").replace(/[‘’]/g,"'").replace(/[“”]/g,'"')
+      .replace(/·/g,"-").replace(/£/g,"GBP ").replace(/€/g,"EUR ")
+      .replace(/[^\x20-\x7E]/g,"");
+  }
+  function wrapLine(text, max){
+    var words = pdfText(text).split(/\s+/).filter(Boolean), lines = [], cur = "";
+    words.forEach(function(w){
+      while(w.length > max){ if(cur){ lines.push(cur); cur=""; } lines.push(w.slice(0,max)); w=w.slice(max); }
+      if(!cur) cur = w;
+      else if((cur + " " + w).length <= max) cur += " " + w;
+      else { lines.push(cur); cur = w; }
+    });
+    if(cur || !lines.length) lines.push(cur);
+    return lines;
+  }
+  function buildReportLines(){
+    var cur = state.currency;
+    var open = state.invoices.filter(function(i){ return i.currency === cur && !isClosed(i); });
+    var totalOpen = open.reduce(function(s,i){ return s + Math.max(0, balance(i)); }, 0);
+    var overdueRows = open.filter(function(i){ return (daysLate(i)||0) > 0; });
+    var overdue = overdueRows.reduce(function(s,i){ return s + Math.max(0, balance(i)); }, 0);
+    var today = new Date().toLocaleDateString(undefined,{year:"numeric",month:"long",day:"numeric"});
+    var L = [];
+    function add(style, text){ L.push({style:style, text:text}); }
+    add("title","Payment Recovery Report");
+    add("meta","Generated " + today + " - Totals in " + cur + " - Paid / Written off excluded from totals. Fictional sample rows are labelled FICTIONAL.");
+    add("h2","Totals");
+    add("body","Total open: " + money(totalOpen,cur) + "    Overdue: " + money(overdue,cur));
+    add("body","Open invoices: " + open.length + "    Past due: " + overdueRows.length);
+    add("h2","Aging buckets");
+    BUCKETS.forEach(function(name){
+      var rows = open.filter(function(i){ return bucketOf(daysLate(i)) === name; });
+      var amt = rows.reduce(function(s,i){ return s + Math.max(0, balance(i)); }, 0);
+      add("body",(name === "Current" ? "Current" : name + " days late") + ": " + money(amt,cur) +
+        " - " + rows.length + " invoice(s) - " + (totalOpen > 0 ? Math.round(amt/totalOpen*100) : 0) + "%");
+    });
+    add("h2","Invoices - highest priority first");
+    if(!state.invoices.length) add("body","Nothing logged yet.");
+    state.invoices.slice().sort(function(a,b){ return priority(b)-priority(a); }).forEach(function(inv){
+      var days = daysLate(inv);
+      add("bold",(inv.fictional ? "FICTIONAL - " : "") + (inv.client || "-") + "  |  Invoice " + (inv.invoice || "-") +
+        "  |  Balance " + money(balance(inv), inv.currency || cur));
+      add("body","Due " + (inv.due || "-") + " - " + (days === null ? "days late -" : days + " days late (" + bucketOf(days) + ")") +
+        " - Status " + (inv.status || "-") + " - Priority " + priority(inv));
+      add("body","Owner " + (inv.owner || "-") + " - Next: " + (inv.nextAction || "-") + " - Next date " + (inv.nextDate || "-"));
+    });
+    add("h2","Cadence log");
+    if(!state.cadence.length) add("body","Nothing logged yet.");
+    state.cadence.forEach(function(c){
+      add("bold",(c.date||"-") + " - " + (c.fictional?"FICTIONAL - ":"") + (c.client||"-") + " - Invoice " + (c.invoice||"-") + " - " + (c.channel||"-"));
+      add("body","What happened: " + (c.summary||"-"));
+      add("body","Promise / blocker: " + (c.blocker||"-") + " - Next date " + (c.nextDate||"-") + " - Approval " + (c.approval||"-"));
+    });
+    add("h2","Failed payments");
+    if(!state.failed.length) add("body","Nothing logged yet.");
+    state.failed.forEach(function(f){
+      add("bold",(f.fictional?"FICTIONAL - ":"") + (f.client||"-") + " - " + (f.invoice||"-") + " - " + money(num(f.amount), f.currency || cur));
+      add("body","Failed " + (f.failureDate||"-") + " - Reason " + (f.reason||"-") + " - Link sent " + (f.linkSent||"-") +
+        " - Retry " + (f.retryDate||"-") + " - Outcome " + (f.outcome||"-"));
+    });
+    add("note","Paid, Politely - Payment Recovery Tracker, Nilforge. Organising tool only; not legal, collections, tax or accounting advice. Never enter card numbers, bank details or passwords.");
+    return L;
+  }
+  function makePdfBlob(){
+    var styles = {
+      title:{font:"F2",size:20,lead:28,wrap:44,before:0},
+      h2:{font:"F2",size:13,lead:19,wrap:68,before:14},
+      bold:{font:"F2",size:10,lead:14,wrap:92,before:7},
+      body:{font:"F1",size:10,lead:14,wrap:92,before:0},
+      meta:{font:"F1",size:9,lead:13,wrap:100,before:2},
+      note:{font:"F1",size:8.5,lead:12,wrap:104,before:16}
+    };
+    var pages = [[]], y = 756;
+    buildReportLines().forEach(function(item){
+      var st = styles[item.style] || styles.body;
+      wrapLine(item.text, st.wrap).forEach(function(line, idx){
+        var need = st.lead + (idx === 0 ? st.before : 0);
+        if(y - need < 56){ pages.push([]); y = 756; need = st.lead; }
+        y -= need;
+        pages[pages.length-1].push({font:st.font,size:st.size,x:48,y:y,text:line});
+      });
+    });
+    function escPdf(t){ return t.replace(/\\/g,"\\\\").replace(/\(/g,"\\(").replace(/\)/g,"\\)"); }
+    var objects = [];
+    objects[1] = "<< /Type /Catalog /Pages 2 0 R >>";
+    var kids = pages.map(function(_,i){ return (5 + i*2) + " 0 R"; }).join(" ");
+    objects[2] = "<< /Type /Pages /Kids [" + kids + "] /Count " + pages.length + " >>";
+    objects[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+    objects[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
+    pages.forEach(function(page, i){
+      var contentObj = 6 + i*2;
+      objects[5 + i*2] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] " +
+        "/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents " + contentObj + " 0 R >>";
+      var stream = page.map(function(l){
+        return "BT /" + l.font + " " + l.size + " Tf 48 " + l.y + " Td (" + escPdf(l.text) + ") Tj ET";
+      }).join("\n");
+      stream += "\nBT /F1 8 Tf 48 36 Td (Payment Recovery Report - page " + (i+1) + " of " + pages.length + ") Tj ET";
+      objects[contentObj] = "<< /Length " + stream.length + " >>\nstream\n" + stream + "\nendstream";
+    });
+    var pdf = "%PDF-1.4\n", offsets = [];
+    for(var n = 1; n < objects.length; n++){
+      offsets[n] = pdf.length;
+      pdf += n + " 0 obj\n" + objects[n] + "\nendobj\n";
+    }
+    var xref = pdf.length;
+    pdf += "xref\n0 " + objects.length + "\n0000000000 65535 f \n";
+    for(var m = 1; m < objects.length; m++){
+      pdf += ("0000000000" + offsets[m]).slice(-10) + " 00000 n \n";
+    }
+    pdf += "trailer\n<< /Size " + objects.length + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF";
+    return new Blob([pdf], {type:"application/pdf"});
+  }
   document.getElementById("reportDownloadBtn").addEventListener("click", function(){
-    var doc = '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
-      '<meta name="viewport" content="width=device-width,initial-scale=1">' +
-      '<title>Payment Recovery Report</title><style>' +
-      'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:#111;margin:24px;line-height:1.45}' +
-      'h1,h2{font-family:Georgia,serif;color:#0b3b3a}h2{margin-top:28px;border-bottom:1px solid #bbb;padding-bottom:5px}' +
-      '.meta{color:#555}.report-kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}' +
-      '.report-kpi{border:1px solid #bbb;border-radius:10px;padding:12px}.label{font-size:12px;font-weight:700;text-transform:uppercase;color:#555}' +
-      '.value{font-family:Georgia,serif;font-size:24px;color:#0b3b3a}.report-scroll{overflow-x:auto}' +
-      'table{border-collapse:collapse;width:100%;min-width:640px;font-size:13px}th{background:#0b3b3a;color:#fff;text-align:left;padding:8px}' +
-      'td{border-top:1px solid #ddd;padding:7px 8px;vertical-align:top}.report-empty{color:#555}.report-note{color:#444;font-size:12px;margin-top:24px}' +
-      '@media print{.report-scroll{overflow:visible}table{min-width:0;font-size:10px}}' +
-      '</style></head><body>' + buildReport() + '</body></html>';
-    var blob = new Blob([doc], {type:"text/html;charset=utf-8"});
-    var url = URL.createObjectURL(blob);
+    refresh();
+    var url = URL.createObjectURL(makePdfBlob());
     var a = document.createElement("a");
     a.href = url;
-    a.download = "payment-recovery-report-" + new Date().toISOString().slice(0,10) + ".html";
+    a.download = "payment-recovery-report-" + new Date().toISOString().slice(0,10) + ".pdf";
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(function(){ URL.revokeObjectURL(url); }, 2000);
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
   });
   document.addEventListener("keydown", function(e){
     if(e.key === "Escape" && reportOverlay.classList.contains("show")) closeReport();
