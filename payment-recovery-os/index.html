@@ -214,6 +214,7 @@
     <button type="button" id="exportBtn">Export CSV backup</button>
     <button type="button" class="secondary" id="printBtn">Print / Save PDF</button>
     <button type="button" class="secondary" id="clearSampleBtn">Clear fictional sample</button>
+    <button type="button" class="secondary" id="restoreSampleBtn">Restore fictional sample</button>
     <button type="button" class="danger" id="eraseBtn">Erase all data</button>
     <span class="save-status" id="saveStatus" aria-live="polite"></span>
   </div>
@@ -232,7 +233,7 @@
   </div>
 
   <div class="notice" role="note">
-    <p><strong>FICTIONAL sample data</strong> is loaded so you can see how it works. Those clients and amounts are invented examples — not results, not proof. Clear them with “Clear fictional sample” before adding your own.</p>
+    <p><strong>FICTIONAL sample data</strong> is loaded so you can see how it works. Those clients and amounts are invented examples — not results, not proof. Clear them with “Clear fictional sample” before adding your own — “Restore fictional sample” brings the examples back any time without deleting your rows.</p>
     <p><strong>Never type card numbers, bank details or passwords into this tracker.</strong> It saves only in this browser on this device; clearing browser data erases it, so export a CSV backup regularly.</p>
   </div>
 
@@ -742,6 +743,23 @@
       state[k] = state[k].filter(function(r){ return !r.fictional; });
     });
     save(); renderInvoices(); renderCadence(); renderFailed(); refresh();
+  });
+  document.getElementById("restoreSampleBtn").addEventListener("click", function(){
+    var hasSample = ["invoices","cadence","failed"].some(function(k){
+      return state[k].some(function(r){ return r.fictional; });
+    });
+    if(hasSample){
+      saveStatus.textContent = "Fictional sample is already loaded";
+      return;
+    }
+    var seed = seedState();
+    ["invoices","cadence","failed"].forEach(function(k){
+      state[k] = seed[k].concat(state[k]);
+    });
+    state.currency = "USD";
+    currencySel.value = "USD";
+    save(); renderInvoices(); renderCadence(); renderFailed(); refresh();
+    saveStatus.textContent = "Fictional sample restored · your rows kept";
   });
   var confirmBar = document.getElementById("confirmBar");
   document.getElementById("eraseBtn").addEventListener("click", function(){
