@@ -1,0 +1,26 @@
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: HTML sanity
+        run: |
+          python3 - <<'EOF'
+          import pathlib, re, sys
+          bad = []
+          for p in sorted(pathlib.Path('.').rglob('*.html')):
+              t = p.read_text(errors='ignore')
+              if not t.lstrip().lower().startswith('<!doctype html'):
+                  bad.append(f'{p}: missing doctype')
+              if p != pathlib.Path('index.html') and not re.search(r'<title>.+?</title>', t, re.S | re.I):
+                  bad.append(f'{p}: missing title')
+          print('\n'.join(bad) if bad else 'all pages ok')
+          sys.exit(1 if bad else 0)
+          EOF
